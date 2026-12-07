@@ -28,9 +28,9 @@ function posicion(e) {
 function alTocar(tipo) {
   return (e) => {
     const p = posicion(e);
-    ptr.x = p.x; ptr.y = p.y;
+    ptr.x = p.x; ptr.y = p.y; ptr.tipo = e.pointerType;
     if (tipo === "down") { desbloquearAudio(); canvas.setPointerCapture?.(e.pointerId); }
-    cola.push({ t: tipo, ...p });
+    cola.push({ t: tipo, ...p, puntero: e.pointerType });
     e.preventDefault();
   };
 }
@@ -233,9 +233,7 @@ async function hablar(texto) {
   await esperarFin(decir(texto));
 }
 
-// ============================
 // Imágenes
-// ============================
 const imagenes = new Map();   // nombre -> HTMLImageElement
 function cargarImg(nombre) {
   return new Promise((res) => {
@@ -289,7 +287,6 @@ function imagenCircular(nombre, tam = 300) {
 }
 
 // Dibujo: texto, botones e íconos
-
 const FUENTE = '"Baloo2", "Comic Sans MS", sans-serif';
 function texto(str, x, y, { size = 40, color = "#000", align = "left", base = "top", bold = true } = {}) {
   ctx.font = `${bold ? "700" : "400"} ${size}px ${FUENTE}`;
@@ -468,7 +465,6 @@ async function pantallaFinJuego() {
     await frame();
   }
 }
-
 // Niveles
 // Niveles 1-6: las 27 letras por grupos (cada nivel se desbloquea al completar el anterior).
 // Niveles 7-8: rompecabezas con 6 letras cada uno (siempre disponibles).
@@ -580,6 +576,10 @@ function mostrarPantalla(letra, ronda = null, marca = null, estadoAvatar = "norm
     const c = imagenCircular(nombre), p = ronda.posiciones[i];
     if (!c) return;
     ctx.drawImage(c, p.x, p.y);
+    if (ronda.resaltar === i) {   // la imagen que se está nombrando
+      ctx.lineWidth = 10; ctx.strokeStyle = PALETA.azul_principal;
+      ctx.beginPath(); ctx.arc(p.x + 150, p.y + 150, 146, 0, Math.PI * 2); ctx.stroke();
+    }
     botones.push({ r: { x: p.x, y: p.y, w: 300, h: 300 }, ok: nombre === ronda.imagen });
   });
   if (marca) { const c = centro(marca.r); ctx.drawImage(marca.imagen, c.x - 125, c.y - 125, 250, 250); }
@@ -754,7 +754,7 @@ async function jugarNivel(idx) {
     for (const d of datos) { const c = d.correctas.find((x) => x.imagen === imagen); if (c) return c.palabra; }
     const base = imagen.replace(/\.png$/, ""); return base.includes("_") ? base.split("_").slice(1).join("_") : base;
   };
-  const redibujar = () => { ronda.botones = mostrarPantalla(datosNivel[indice].letra, ronda); };
+  const redibujar = () => { ronda.botones = mostrarPantalla(datosNivel[indice].letra, ronda); };   // (sin avatar)
   let silenciadoPorVoz = false;
   const terminarEscucha = () => {
     if (silenciadoPorVoz) { silenciadoPorVoz = false; aplicarEstadoAudio(); }   // la música vuelve
@@ -767,7 +767,27 @@ async function jugarNivel(idx) {
     redibujar();
   };
 
+  // ---- nombrar la imagen sin elegirla: mouse encima o dedo sostenido ----
+  const ESPERA_MOUSE = 450, ESPERA_DEDO = 500;   // ms
+  const bajo = (p) => ronda.botones.findIndex((b) => Math.hypot(p.x - (b.r.x + 150), p.y - (b.r.y + 150)) <= 150);
+  let hover = { ronda: null, i: -1, t0: 0, dicho: false }, mantiene = null;
+  const nombrar = (i) => {
+    if (!audioActivado) return;
+    ronda.resaltar = i; redibujar();
+    decir(palabraDe(ronda.opciones[i]));
+  };
+  const quitarResalte = () => { if (ronda.resaltar !== undefined && ronda.resaltar >= 0) { ronda.resaltar = -1; redibujar(); } };
+
   while (true) {
+    // mouse: pasar el cursor sobre una imagen sin hacer clic la nombra
+    if (ptr.tipo === "mouse" && !Voz.escuchando) {
+      const i = bajo(ptr);
+      if (hover.ronda !== ronda || hover.i !== i) { if (hover.dicho) quitarResalte(); hover = { ronda, i, t0: performance.now(), dicho: false }; }
+      if (i >= 0 && !hover.dicho && performance.now() - hover.t0 >= ESPERA_MOUSE) { hover.dicho = true; nombrar(i); }
+    }
+    // dedo: mantenerlo apoyado sobre una imagen la nombra (al levantarlo no se elige)
+    if (mantiene && !mantiene.dicho && performance.now() - mantiene.t0 >= ESPERA_DEDO && !Voz.escuchando) { mantiene.dicho = true; nombrar(mantiene.i); }
+
     // ---- respuesta hablada: se convierte en un toque sobre la imagen elegida ----
     const r = Voz.resultado();
     if (r) {
@@ -785,9 +805,16 @@ async function jugarNivel(idx) {
 
     for (const e of eventos()) {
       if (e.t === "esc") { Voz.detener(); return false; }
-      if (e.t !== "down") continue;
-      if (dentro(BOTON_MENU, e)) { Voz.detener(); return false; }
-      if (microfonoTocado(e)) {
+      if (e.t === "move" && mantiene && bajo(e) !== mantiene.i) { mantiene = null; quitarResalte(); continue; }   // el dedo se movió a otro lado
+      let toque = null;   // toque que cuenta como elegir una imagen
+      if (e.t === "up" && mantiene) {
+        const m = mantiene; mantiene = null; quitarResalte();
+        if (!m.dicho && bajo(e) === m.i) toque = e;   // toque corto: se elige. Si se mantuvo y se nombró, no.
+        if (!toque) continue;
+      }
+      if (!toque && e.t !== "down") continue;
+      if (!toque && dentro(BOTON_MENU, e)) { Voz.detener(); return false; }
+      if (!toque && microfonoTocado(e)) {
         if (!Voz.escuchando && Voz.empezar()) {
           if (audioActivado && gMusica) { gMusica.gain.value = 0; silenciadoPorVoz = true; }   // que la música no entre al micrófono
           redibujar();
@@ -795,6 +822,11 @@ async function jugarNivel(idx) {
         continue;
       }
       if (Voz.escuchando) { Voz.detener(); terminarEscucha(); }   // tocó una imagen: se ignora lo que se estaba escuchando
+      if (!toque && e.puntero === "touch") {   // con el dedo: se espera a ver si lo mantiene (nombrar) o lo levanta (elegir)
+        const i = bajo(e);
+        if (i >= 0) mantiene = { i, t0: performance.now(), dicho: false };
+        continue;
+      }
       const clic = ronda.botones.find((b) => dentro(b.r, e));
       if (!clic) continue;
       const letra = datosNivel[indice].letra;
