@@ -1,8 +1,9 @@
 "use strict";
-//El objetivo de esta version es adaptar el juego para uso en navegadores web
+/* Aprende el abecedario — versión web (JavaScript + canvas).
+   Es la misma lógica que main.py: pantallas, niveles de letras, rompecabezas, Modo libre y sonido.
+   Todo se dibuja en un lienzo de 1280x720 que se escala a la pantalla de la tablet. */
 
-//Inicio, entrada tactil y bucle
-
+// Lienzo, entrada táctil y bucle de fotogramas
 const W = 1280, H = 720;
 const canvas = document.getElementById("lienzo");
 const ctx = canvas.getContext("2d");
@@ -42,21 +43,19 @@ addEventListener("keydown", (e) => { if (e.key === "Escape") cola.push({ t: "esc
 const eventos = () => { const c = cola; cola = []; return c; };
 const frame = () => new Promise((r) => requestAnimationFrame(() => r()));
 
-//Espera para evitar la congelacion de la pantalla
+/** Espera 'ms' sin congelar la página y descarta los toques acumulados. */
 async function pausa(ms) {
   const fin = performance.now() + ms;
   while (performance.now() < fin) { cola = []; await frame(); }
 }
-
-//Espera que termine de interactuar la voz
+/** Espera a que termine una promesa (ej. una voz), descartando los toques mientras tanto. */
 async function esperarFin(promesa) {
   let listo = false;
   promesa.then(() => { listo = true; });
   while (!listo) { cola = []; await frame(); }
 }
 
-//Funciones de utilidad
-// Devuelve un elemento aleatorio de la lista
+// Utilidades
 const azar = (lista) => lista[Math.floor(Math.random() * lista.length)];
 function barajar(lista) {
   for (let i = lista.length - 1; i > 0; i--) {
@@ -78,8 +77,7 @@ let audioActivado = true;   // interruptor maestro: música, efectos y voz
 let vidas = 5, indice = 0, datosNivel = [];   // nivel en curso (los lee mostrarPantalla)
 let rondaActual = null;     // ronda en pantalla (también la usan las pruebas automáticas)
 
-
-// Paleta de colores  
+// Paleta de colores unificada (tonos pastel que combinan con el fondo)
 const rgb = (r, g, b) => `rgb(${r},${g},${b})`;
 const PALETA = {
   verde_activo: rgb(108, 189, 134), verde_activo_hover: rgb(128, 206, 153),
@@ -92,9 +90,8 @@ const PALETA = {
 const COLORES_LETRAS = [rgb(224, 122, 122), rgb(108, 189, 134), rgb(94, 158, 214),
                         rgb(232, 160, 96), rgb(170, 128, 196), rgb(232, 192, 90)];
 
-
-// Datos de las letras y palabras
-// se asocian imágenes y palabras a cada letra, para que el juego pueda mostrar la letra y decir la palabra
+// Datos: una línea por letra (imagen=palabra, ...). Para agregar una palabra basta
+// con sumar "archivo.png=palabra" a la línea de su letra.
 const TABLA_LETRAS = `
 Aa | A_abeja.png=abeja, A_avion.png=avión, A_arbol.png=árbol
 Bb | B_ballena.png=ballena, B_bicicleta.png=bicicleta, B_botas.png=botas
@@ -130,13 +127,12 @@ const datos = TABLA_LETRAS.trim().split("\n").map((linea) => {
            correctas: resto.split(",").map((par) => { const [imagen, palabra] = par.trim().split("="); return { imagen, palabra }; }) };
 });
 
-// Imágenes de distracción: se muestran junto con la correcta para confundir al jugador
+// Imágenes que se usan como distractores (las que no son de una letra)
 const IMAGENES_DISTRACCION = ["arcoiris.png", "barco.png", "cama.png", "disco.png", "escoba.png", "fuego.png",
   "guante.png", "hielo.png", "iglu.png", "jaguar.png", "karate.png", "libro.png", "muñeca.png", "nuez.png",
   "oso.png", "pato.png", "pelota.png", "rana.png", "sandia.png", "telefono.png"];
 
-// Audio 
-
+// Audio (Web Audio: el volumen funciona también en iPad y se puede esperar a que termine la voz)
 const VOLUMEN_MUSICA = 0.05, VOLUMEN_EFECTOS = 0.7;
 const ruta = (carpeta, nombre) => `assets/${carpeta}/` + encodeURIComponent(nombre.normalize("NFC"));
 let ac = null, gMusica = null, gEfectos = null, gVoz = null, elementoMusica = null, musicaIniciada = false;
@@ -237,7 +233,9 @@ async function hablar(texto) {
   await esperarFin(decir(texto));
 }
 
+// ============================
 // Imágenes
+// ============================
 const imagenes = new Map();   // nombre -> HTMLImageElement
 function cargarImg(nombre) {
   return new Promise((res) => {
@@ -412,7 +410,6 @@ async function pantallaInicio() {
   }
 }
 
-
 /** Divide el texto en líneas que caben en el ancho dado. */
 function envolver(txt, size, maxAncho, bold) {
   const lineas = []; let actual = "";
@@ -472,9 +469,7 @@ async function pantallaFinJuego() {
   }
 }
 
-// ============================
 // Niveles
-// ============================
 // Niveles 1-6: las 27 letras por grupos (cada nivel se desbloquea al completar el anterior).
 // Niveles 7-8: rompecabezas con 6 letras cada uno (siempre disponibles).
 const GRUPOS_LETRAS = [["A - E", 0, 5], ["F - J", 5, 10], ["K - Ñ", 10, 15], ["O - S", 15, 20], ["T - W", 20, 24], ["X - Z", 24, 27]];
@@ -527,9 +522,27 @@ async function pantallaSeleccionNiveles() {
   }
 }
 
-// ============================
 // Pantalla de juego
-// ============================
+// Micrófono (voz.js): el niño dice el nombre de la imagen. Solo en las rondas de imágenes.
+let vozActiva = true;   // pasa a false si no hay micrófono o no se dio permiso
+const MICROFONO = { x: 95, y: 520, r: 50 };
+const microfonoUtilizable = () => Voz.disponible && vozActiva;
+const microfonoTocado = (p) => microfonoUtilizable() && Math.hypot(p.x - MICROFONO.x, p.y - MICROFONO.y) <= MICROFONO.r + 12;
+
+function dibujarMicrofono() {
+  if (!microfonoUtilizable()) return;
+  const { x, y, r } = MICROFONO, escuchando = Voz.escuchando;
+  ctx.fillStyle = "rgba(0,0,0,.35)"; ctx.beginPath(); ctx.arc(x + 3, y + 4, r, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = escuchando ? "rgb(220,60,60)" : PALETA.azul_principal; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = "#fff"; ctx.fillStyle = "#fff"; ctx.lineWidth = 4; ctx.stroke();
+  ctx.beginPath(); ctx.roundRect(x - 10, y - 28, 20, 34, 10); ctx.fill();                       // cápsula del micrófono
+  ctx.beginPath(); ctx.arc(x, y - 4, 20, 0, Math.PI); ctx.stroke();                              // arco
+  ctx.beginPath(); ctx.moveTo(x, y + 16); ctx.lineTo(x, y + 28); ctx.moveTo(x - 11, y + 28); ctx.lineTo(x + 11, y + 28); ctx.stroke();
+  const txt = escuchando ? "Escuchando..." : "Habla";
+  texto(txt, x + 2, y + r + 10, { size: 26, color: "#000", align: "center" });
+  texto(txt, x, y + r + 8, { size: 26, color: "#fff", align: "center" });
+}
+
 const RONDA_VACIA = { opciones: [], imagen: "", color: "#000", posiciones: [] };
 const FRASES_ANIMO = [["¡Vamos, tú puedes!", "animo_tu_puedes.mp3"], ["No te rindas", "animo_no_te_rindas.mp3"],
                       ["Inténtalo otra vez", "animo_intentalo_otra_vez.mp3"]];
@@ -591,6 +604,7 @@ function mostrarPantalla(letra, ronda = null, marca = null, estadoAvatar = "norm
       ctx.drawImage(img("corazon.png"), cx - 20, 30, 40, 40);
     }
   }
+  if (ronda.opciones.length) dibujarMicrofono();
   if (letra && datosNivel.length) dibujarBotonMenu();
   return botones;
 }
@@ -611,9 +625,7 @@ async function juegoLetra(info) {
   return ronda;
 }
 
-// ============================
 // Minijuegos
-// ============================
 /** Repaso: arrastrar la imagen hasta la letra con la que empieza. */
 async function minijuegoArrastrar(letrasAprendidas, correcta, imagenCorrecta, palabra) {
   const inicial = correcta[0].toUpperCase();   // "Ññ" -> "Ñ" (así se llaman los audios minijuego_Ñ_ñu.mp3)
@@ -721,9 +733,7 @@ async function minijuegoRompecabezas(infoLetra) {
   return true;
 }
 
-// ============================
 // Flujo de un nivel
-// ============================
 /** Marca el nivel como completado y lo celebra (con mensaje especial al completar todos). */
 async function terminarNivel(idx) {
   completados.add(idx);
@@ -740,12 +750,51 @@ async function jugarNivel(idx) {
   datosNivel = NIVELES[idx].datos;
   vidas = 5; indice = 0;
   let ronda = await juegoLetra(datosNivel[0]);
+  const palabraDe = (imagen) => {   // "N_nandu.png" -> "ñandú"; "barco.png" -> "barco"
+    for (const d of datos) { const c = d.correctas.find((x) => x.imagen === imagen); if (c) return c.palabra; }
+    const base = imagen.replace(/\.png$/, ""); return base.includes("_") ? base.split("_").slice(1).join("_") : base;
+  };
+  const redibujar = () => { ronda.botones = mostrarPantalla(datosNivel[indice].letra, ronda); };
+  let silenciadoPorVoz = false;
+  const terminarEscucha = () => {
+    if (silenciadoPorVoz) { silenciadoPorVoz = false; aplicarEstadoAudio(); }   // la música vuelve
+    redibujar();
+  };
+  const avisar = async (txt, x, hablado) => {   // mensajes amables: nunca quitan vidas
+    dibujarBurbuja(txt, x, 110);
+    if (hablado) await hablar(hablado); else await pausa(2500);
+    await pausa(300);
+    redibujar();
+  };
 
   while (true) {
+    // ---- respuesta hablada: se convierte en un toque sobre la imagen elegida ----
+    const r = Voz.resultado();
+    if (r) {
+      terminarEscucha();
+      if (r.estado === "texto") {
+        const imagenes = ronda.opciones, palabras = imagenes.map(palabraDe);
+        const v = evaluarAlternativas(r.alternativas, ronda.palabra, palabras);
+        if (v.estado === "no_claro") await avisar("¡No te entendí!", W / 2 + 40, "Intenta otra vez");
+        else { const c = centro(ronda.botones[palabras.indexOf(v.opcion)].r); cola = [{ t: "down", x: c.x, y: c.y }]; }
+      } else if (r.estado === "no_entendio") await avisar("¡No te entendí!", W / 2 + 40, "Intenta otra vez");
+      else if (r.estado === "sin_microfono") { vozActiva = false; await avisar("No encuentro el micrófono", W / 2 - 150); }
+      else if (r.estado === "sin_internet") await avisar("Sin internet: usa el dedo", W / 2 - 150);
+      // "silencio": nadie habló, no se hace nada
+    }
+
     for (const e of eventos()) {
-      if (e.t === "esc") return false;
+      if (e.t === "esc") { Voz.detener(); return false; }
       if (e.t !== "down") continue;
-      if (dentro(BOTON_MENU, e)) return false;
+      if (dentro(BOTON_MENU, e)) { Voz.detener(); return false; }
+      if (microfonoTocado(e)) {
+        if (!Voz.escuchando && Voz.empezar()) {
+          if (audioActivado && gMusica) { gMusica.gain.value = 0; silenciadoPorVoz = true; }   // que la música no entre al micrófono
+          redibujar();
+        }
+        continue;
+      }
+      if (Voz.escuchando) { Voz.detener(); terminarEscucha(); }   // tocó una imagen: se ignora lo que se estaba escuchando
       const clic = ronda.botones.find((b) => dentro(b.r, e));
       if (!clic) continue;
       const letra = datosNivel[indice].letra;
@@ -784,9 +833,7 @@ async function jugarNivel(idx) {
   }
 }
 
-// ============================
 // Arranque y bucle principal
-// ============================
 let PALOMITA = null, TACHITA = null;
 
 async function cargarTodo() {
